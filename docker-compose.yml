@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: universal-rate-limiter-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rate_limiter
+      POSTGRES_PASSWORD: rate_limiter
+      POSTGRES_DB: rate_limiter
+    ports:
+      - "5000:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rate_limiter -d rate_limiter"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    container_name: universal-rate-limiter-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rate_limiter:rate_limiter@db:5432/rate_limiter
+      PORT: "8080"
+      RUST_LOG: universal_rate_limiter=debug,tower_http=debug
+    ports:
+      - "8080:8080"
+
+volumes:
+  postgres_data:
