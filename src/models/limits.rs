@@ -4,7 +4,6 @@ use sqlx::FromRow;
 use uuid::Uuid;
 use validator::Validate;
 
-
 #[derive(Debug,Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum HttpMethods {

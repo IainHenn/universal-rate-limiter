@@ -2,7 +2,7 @@ use axum::response::IntoResponse;
 use axum::{Json, extract::State, http::StatusCode};
 use serde_json::{Value, json};
 use crate::models::limits::{AddLimitInput};
-use validator::{Validate, validate};
+use validator::{Validate};
 use crate::state::AppState;
 
 // Checks the rate limit
@@ -16,7 +16,7 @@ pub async fn check(State(_state): State<AppState>) -> (StatusCode, Json<Value>) 
 }
 
 // Manual add limit for the service frontend (should also register in the cache)
-pub async fn add_limit(State(_state): State<AppState>,
+pub async fn add_limit(State(state): State<AppState>,
 Json(add): Json<AddLimitInput>,
 ) -> impl IntoResponse {
 
@@ -35,9 +35,14 @@ Json(add): Json<AddLimitInput>,
 
     // Need to implement the service function next*
     match res {
-        Ok(_) => return (StatusCode::NOT_IMPLEMENTED, Json(json!({
+        Ok(_) => {
+            
+
+            return (StatusCode::NOT_IMPLEMENTED, Json(json!({
                 "message": "Not implemented yet"
-            }))).into_response(),
+            }))).into_response()
+            }
+            ,
         Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({
                 "message": "Invalid inputs received"
             }))).into_response()

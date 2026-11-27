@@ -21,11 +21,13 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to connect to database")?;
 
+    let redis_client = redis::Client::open("redis://127.0.0.1/")?;
+
     db::migrate(&pool)
         .await
         .context("failed to run migrations")?;
 
-    let state = AppState { pool, config: config.clone() };
+    let state = AppState { pool, redis_client, config: config.clone() };
     let app = router::create_router(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
