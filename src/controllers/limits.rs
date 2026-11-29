@@ -1,4 +1,5 @@
 use crate::models::limits::AddLimitInput;
+use crate::services::limits::register_new_limit;
 use crate::state::AppState;
 use axum::response::IntoResponse;
 use axum::{Json, extract::State, http::StatusCode};
@@ -24,15 +25,7 @@ pub async fn add_limit(
 
     // Need to implement the service function next*
     match res {
-        Ok(_) => {
-            return (
-                StatusCode::NOT_IMPLEMENTED,
-                Json(json!({
-                    "message": "Not implemented yet"
-                })),
-            )
-                .into_response();
-        }
+        Ok(_) => register_new_limit(State(state), &add).await,
         Err(_) => {
             return (
                 StatusCode::BAD_REQUEST,

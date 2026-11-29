@@ -3,7 +3,7 @@ use crate::{models::limits::AddLimitInput, repositories::limits::add_config, sta
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use redis::{AsyncCommands, aio::MultiplexedConnection};
 use serde_json::json;
 use std::collections::HashMap;
@@ -75,7 +75,7 @@ pub async fn add_config_to_cache(
     true
 }
 
-pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> impl IntoResponse {
+pub async fn register_new_limit(state: State<AppState>, limit_input: &AddLimitInput) -> Response {
     // Check if there is a corresponding config for that route in redis
     let mut conn = match state.redis_client.get_multiplexed_async_connection().await {
         Ok(res) => res,
@@ -83,7 +83,8 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({
-                    "message": "Internal server error: issue with redis"
+                    "message": "Internal server error: issue with redis",
+                    "allowed": false
                 })),
             )
                 .into_response();
@@ -98,11 +99,12 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
 
     let config_map: HashMap<String, String> = match conn.hgetall(&config_key).await {
         Ok(m) => m,
-        Err(e) => {
+        Err(_) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({
-                    "message": "Internal server error: issue with redis"
+                    "message": "Internal server error: issue with redis",
+                    "allowed": false
                 })),
             )
                 .into_response();
@@ -126,7 +128,8 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({
-                        "message": "Internal server error: issue with redis"
+                        "message": "Internal server error: issue with redis",
+                        "allowed": false
                     })),
                 )
                     .into_response();
@@ -145,7 +148,8 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({
-                        "message": "Internal server error: issue with redis"
+                        "message": "Internal server error: issue with redis",
+                        "allowed": false
                     })),
                 )
                     .into_response();
@@ -167,7 +171,8 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({
-                    "message": "Internal server error: issue with redis"
+                    "message": "Internal server error: issue with redis",
+                    "allowed": false
                 })),
             )
                 .into_response();
@@ -199,7 +204,8 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({
-                        "message": "Internal server error: issue with redis"
+                        "message": "Internal server error: issue with redis",
+                        "allowed": false
                     })),
                 )
                     .into_response();
