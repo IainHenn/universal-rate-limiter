@@ -6,7 +6,7 @@ CREATE TABLE limits (
     route_name TEXT NOT NULL,
     method_name http_method NOT NULL,
     refill_rate REAL NOT NULL,
-    tokens_remaining REAL NOT NULL,
+    capacity REAL NOT NULL,
     last_updated TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT limits_unique_route UNIQUE (application_name, route_name, method_name)

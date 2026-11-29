@@ -1,19 +1,19 @@
 // Domain models live here (e.g. rate limit rules, buckets, clients).
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, Type};
 use uuid::Uuid;
 use validator::Validate;
 
-#[derive(Debug,Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Type, Serialize, Deserialize)]
+#[sqlx(type_name = "text")]
 #[serde(rename_all = "UPPERCASE")]
 pub enum HttpMethods {
     Get,
     Post,
     Put,
     Patch,
-    Delete
+    Delete,
 }
-
 
 // For attempting to use limit
 #[derive(Debug, Clone, Validate, Serialize, Deserialize, FromRow)]
@@ -21,13 +21,12 @@ pub struct LimitInput {
     pub ip: String,
     pub application_name: String,
     pub route_name: String,
-    pub method_name: HttpMethods
+    pub method_name: HttpMethods,
 }
-
 
 #[derive(Debug, Clone, Validate, Serialize, Deserialize, FromRow)]
 pub struct LimitResponse {
-    pub allowed: bool
+    pub allowed: bool,
 }
 
 // CRUD OPs for internal website
@@ -46,7 +45,7 @@ pub struct GetLimitResponse {
 
 pub struct GetLimitsResponse {
     pub last_updated: String,
-    pub limits: Vec<GetLimitResponse>
+    pub limits: Vec<GetLimitResponse>,
 }
 
 // PATCH /limits
@@ -56,7 +55,7 @@ pub struct UpdateLimitInput {
     pub route_name: Option<String>,
     pub method_name: Option<HttpMethods>,
     pub refill_rate: Option<f32>,
-    pub tokens_remaining: Option<f32>,
+    pub capacity: Option<f32>,
 }
 
 // Add /limits (rare, but an option on the application)
@@ -70,5 +69,5 @@ pub struct AddLimitInput {
     #[validate(range(min = 0.0, max = 100.0))]
     pub refill_rate: f32,
     #[validate(range(min = 0.0, max = 100.0))]
-    pub tokens_remaining: f32,
+    pub capacity: f32,
 }

@@ -1,12 +1,16 @@
-use crate::{models::limits::AddLimitInput, state::AppState};
+use crate::repositories::limits::get_config;
+use crate::{
+    models::limits::AddLimitInput,
+    repositories::{self, limits::add_config},
+    state::AppState,
+};
+use axum::Json;
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::extract::State;
 use redis::{AsyncCommands, aio::MultiplexedConnection};
+use serde_json::json;
 use std::collections::HashMap;
-use axum::{Json};
-use serde_json::{json};
-
 
 pub async fn check_limit(
     user_key: String,
@@ -47,62 +51,101 @@ pub async fn check_limit(
     true
 }
 
-
 pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> impl IntoResponse {
     // Check if there is a corresponding config for that route in redis
     let mut conn = match state.redis_client.get_multiplexed_async_connection().await {
         Ok(res) => res,
         Err(_) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({
-                "message": "Internal server error: issue with redis"
-            }))).into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Internal server error: issue with redis"
+                })),
+            )
+                .into_response();
         }
     };
-    
-    
+
     // Check if the config is in the cache
     let config_key = format!(
         "rl:{}:{:?}:{}",
-        limit_input.application_name,
-        limit_input.method_name,
-        limit_input.route_name,
+        limit_input.application_name, limit_input.method_name, limit_input.route_name,
     );
 
     let config_map: HashMap<String, String> = match conn.hgetall(&config_key).await {
         Ok(m) => m,
         Err(e) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({
-                "message": "Internal server error: issue with redis"
-            }))).into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Internal server error: issue with redis"
+                })),
+            )
+                .into_response();
         }
     };
 
-    let capacity: f64 = config_map.get("capacity").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let refill: f64 = config_map.get("refill_per_sec").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let mut capacity: f64 = config_map
+        .get("capacity")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    let mut refill: f64 = config_map
+        .get("refill_per_sec")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
 
     if capacity == 0.0 || refill == 0.0 {
         // also check db for config refill/capacity
-          
+        let (new_capacity, new_refill): (f64, f64) = match get_config(&state, limit_input).await {
+            Ok(m) => m,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "message": "Internal server error: issue with redis"
+                    })),
+                )
+                    .into_response();
+            }
+        };
+
+        capacity = new_capacity;
+        refill = new_refill;
     }
 
     if config_map.is_empty() {
-         // If not, then add it to the db on the repository level
+        // If not, then add it to the db on the repository level
+        let _ = match add_config(&state, limit_input).await {
+            Ok(m) => m,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "message": "Internal server error: issue with redis"
+                    })),
+                )
+                    .into_response();
+            }
+        };
+
         // Add it to the redis cache
     }
 
     let user_key = format!(
         "rl:{}:{:?}:{}",
-        limit_input.application_name,
-        limit_input.method_name,
-        limit_input.route_name,
+        limit_input.application_name, limit_input.method_name, limit_input.route_name,
     );
 
     let user_map: HashMap<String, String> = match conn.hgetall(&user_key).await {
         Ok(m) => m,
         Err(_) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({
-                "message": "Internal server error: issue with redis"
-            }))).into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Internal server error: issue with redis"
+                })),
+            )
+                .into_response();
         }
     };
 
@@ -124,22 +167,36 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
             .arg(capacity)
             .arg(ttl_ms)
             .invoke_async(&mut conn)
-            .await {
-                Ok(res) => res,
-                Err(_) => {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({
+            .await
+        {
+            Ok(res) => res,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
                         "message": "Internal server error: issue with redis"
-                    }))).into_response()
-                }
-            };
+                    })),
+                )
+                    .into_response();
+            }
+        };
     }
 
-    let tokens: u16 = config_map.get("tokens").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let ts: i64 = config_map.get("refill_per_sec").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let tokens: u16 = config_map
+        .get("tokens")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let ts: i64 = config_map
+        .get("refill_per_sec")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
 
-     (StatusCode::OK, Json(json!({
-        "message": "success",
-        "allowed": check_limit(user_key, conn, capacity, refill, tokens, ts).await,
-    }))).into_response()
-
+    (
+        StatusCode::OK,
+        Json(json!({
+            "message": "success",
+            "allowed": check_limit(user_key, conn, capacity, refill, tokens, ts).await,
+        })),
+    )
+        .into_response()
 }
