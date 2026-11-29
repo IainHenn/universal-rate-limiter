@@ -1,9 +1,5 @@
 use crate::repositories::limits::get_config;
-use crate::{
-    models::limits::AddLimitInput,
-    repositories::{self, limits::add_config},
-    state::AppState,
-};
+use crate::{models::limits::AddLimitInput, repositories::limits::add_config, state::AppState};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -42,6 +38,34 @@ pub async fn check_limit(
                 ("ts", now_ms.to_string()),
             ],
         )
+        .await
+    {
+        Ok(res) => res,
+        Err(_) => return false,
+    };
+
+    true
+}
+
+pub async fn add_config_to_cache(
+    config_key: &str,
+    capacity: &f64,
+    refill: &f64,
+    conn: &mut MultiplexedConnection,
+) -> bool {
+    const SET_CONFIG_BUCKET: &str = r#"
+    redis.call('HSET', KEYS[1], 'capacity', ARGV[1], 'refill_rate', ARGV[2])
+    redis.call('PEXPIRE', KEYS[1], ARGV[3])
+    return 1
+    "#;
+
+    let script = redis::Script::new(SET_CONFIG_BUCKET);
+
+    let _: i64 = match script
+        .key(config_key)
+        .arg(capacity)
+        .arg(refill)
+        .invoke_async(conn)
         .await
     {
         Ok(res) => res,
@@ -129,6 +153,7 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
         };
 
         // Add it to the redis cache
+        let _: bool = add_config_to_cache(&config_key, &capacity, &refill, &mut conn).await;
     }
 
     let user_key = format!(
@@ -195,7 +220,7 @@ pub async fn add_limit(state: State<AppState>, limit_input: &AddLimitInput) -> i
         StatusCode::OK,
         Json(json!({
             "message": "success",
-            "allowed": check_limit(user_key, conn, capacity, refill, tokens, ts).await,
+            "allowed":check_limit(user_key, conn, capacity, refill, tokens, ts).await,
         })),
     )
         .into_response()
