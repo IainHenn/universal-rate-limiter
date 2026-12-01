@@ -13,7 +13,7 @@ pub async fn check_limit(
     mut conn: MultiplexedConnection,
     capacity: f64,
     refill: f64,
-    tokens: u16,
+    tokens: f64,
     ts: i64,
 ) -> bool {
     let (secs, micros): (u64, u64) = redis::cmd("TIME")
@@ -26,10 +26,13 @@ pub async fn check_limit(
     }
 
     let now_ms = (secs * 1000 + micros / 1000) as i64;
-    let elapsed = now_ms - ts;
-    let new_tokens = (tokens as f64 + (elapsed as f64) * 1000.0 * refill).min(capacity);
+    let elapsed_ms = (now_ms - ts).max(0) as f64;
+    // elapsed is ms; refill is tokens/sec
+    let available = (tokens + (elapsed_ms / 1000.0) * refill).min(capacity);
+    let allowed = available >= 1.0;
+    let new_tokens = if allowed { available - 1.0 } else { available };
 
-    // Single HSET with both fields is atomic — no torn read between tokens/ts.
+    // Single HSET with both fields is atomic — no torn write between tokens/ts.
     let _: () = match conn
         .hset_multiple(
             &user_key,
@@ -44,7 +47,7 @@ pub async fn check_limit(
         Err(_) => return false,
     };
 
-    true
+    allowed
 }
 
 pub async fn add_config_to_cache(
@@ -59,12 +62,14 @@ pub async fn add_config_to_cache(
     return 1
     "#;
 
+    let ttl_ms = ((*capacity / *refill) * 1000.0).ceil() as u64 + 60_000;
     let script = redis::Script::new(SET_CONFIG_BUCKET);
 
     let _: i64 = match script
         .key(config_key)
         .arg(capacity)
         .arg(refill)
+        .arg(ttl_ms)
         .invoke_async(conn)
         .await
     {
@@ -75,7 +80,11 @@ pub async fn add_config_to_cache(
     true
 }
 
-pub async fn register_new_limit(state: State<AppState>, limit_input: &AddLimitInput) -> Response {
+pub async fn register_new_limit(
+    state: State<AppState>,
+    limit_input: &AddLimitInput,
+    ip: &str,
+) -> Response {
     // Check if there is a corresponding config for that route in redis
     let mut conn = match state.redis_client.get_multiplexed_async_connection().await {
         Ok(res) => res,
@@ -116,7 +125,7 @@ pub async fn register_new_limit(state: State<AppState>, limit_input: &AddLimitIn
         .and_then(|v| v.parse().ok())
         .unwrap_or(0.0);
     let mut refill: f64 = config_map
-        .get("refill_per_sec")
+        .get("refill_rate")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0.0);
 
@@ -124,16 +133,19 @@ pub async fn register_new_limit(state: State<AppState>, limit_input: &AddLimitIn
         // also check db for config refill/capacity
         let (new_capacity, new_refill): (f64, f64) = match get_config(&state, limit_input).await {
             Ok(m) => m,
-            Err(_) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({
-                        "message": "Internal server error: issue with redis",
-                        "allowed": false
-                    })),
-                )
-                    .into_response();
-            }
+            Err(_) => match add_config(&state, limit_input).await {
+                Ok(()) => (limit_input.capacity as f64, limit_input.refill_rate as f64),
+                Err(_) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "message": "Internal server error: Failed to create config",
+                            "allowed": false
+                        })),
+                    )
+                        .into_response();
+                }
+            },
         };
 
         capacity = new_capacity;
@@ -141,28 +153,13 @@ pub async fn register_new_limit(state: State<AppState>, limit_input: &AddLimitIn
     }
 
     if config_map.is_empty() {
-        // If not, then add it to the db on the repository level
-        let _ = match add_config(&state, limit_input).await {
-            Ok(m) => m,
-            Err(_) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({
-                        "message": "Internal server error: issue with redis",
-                        "allowed": false
-                    })),
-                )
-                    .into_response();
-            }
-        };
-
-        // Add it to the redis cache
+        // Config may already be in DB from the get_config miss path above; only warm the cache here.
         let _: bool = add_config_to_cache(&config_key, &capacity, &refill, &mut conn).await;
     }
 
     let user_key = format!(
-        "rl:{}:{:?}:{}",
-        limit_input.application_name, limit_input.method_name, limit_input.route_name,
+        "rl:{}:{:?}:{}:{}",
+        limit_input.application_name, limit_input.method_name, limit_input.route_name, ip,
     );
 
     let user_map: HashMap<String, String> = match conn.hgetall(&user_key).await {
@@ -179,8 +176,8 @@ pub async fn register_new_limit(state: State<AppState>, limit_input: &AddLimitIn
         }
     };
 
-    // Initialize the user's hash isn't created
-    if user_map.is_empty() {
+    // Initialize the user bucket if it isn't created yet
+    let (tokens, ts): (f64, i64) = if user_map.is_empty() {
         const SET_BUCKET: &str = r#"
         local t   = redis.call('TIME')
         local now = t[1] * 1000 + math.floor(t[2] / 1000)
@@ -192,7 +189,7 @@ pub async fn register_new_limit(state: State<AppState>, limit_input: &AddLimitIn
         let script = redis::Script::new(SET_BUCKET);
         let ttl_ms = (capacity / refill * 1000.0).ceil() as u64 + 1000;
 
-        let _: i64 = match script
+        let now: i64 = match script
             .key(&user_key)
             .arg(capacity)
             .arg(ttl_ms)
@@ -211,22 +208,25 @@ pub async fn register_new_limit(state: State<AppState>, limit_input: &AddLimitIn
                     .into_response();
             }
         };
-    }
-
-    let tokens: u16 = config_map
-        .get("tokens")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let ts: i64 = config_map
-        .get("refill_per_sec")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+        (capacity, now)
+    } else {
+        (
+            user_map
+                .get("tokens")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0),
+            user_map
+                .get("ts")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+        )
+    };
 
     (
         StatusCode::OK,
         Json(json!({
             "message": "success",
-            "allowed":check_limit(user_key, conn, capacity, refill, tokens, ts).await,
+            "allowed": check_limit(user_key, conn, capacity, refill, tokens, ts).await,
         })),
     )
         .into_response()

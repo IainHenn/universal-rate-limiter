@@ -29,8 +29,8 @@ pub async fn add_config(
     .bind(&limit_input.application_name)
     .bind(&limit_input.route_name)
     .bind(format!("{:?}", limit_input.method_name))
-    .bind(&limit_input.refill_rate)
-    .bind(&limit_input.capacity)
+    .bind(limit_input.refill_rate)
+    .bind(limit_input.capacity)
     .execute(&state.pool)
     .await?;
 

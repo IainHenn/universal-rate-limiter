@@ -1,9 +1,11 @@
 use crate::models::limits::AddLimitInput;
 use crate::services::limits::register_new_limit;
 use crate::state::AppState;
+use axum::extract::ConnectInfo;
 use axum::response::IntoResponse;
 use axum::{Json, extract::State, http::StatusCode};
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use validator::Validate;
 
 // Checks the rate limit
@@ -19,22 +21,20 @@ pub async fn check(State(_state): State<AppState>) -> (StatusCode, Json<Value>) 
 // Manual add limit for the service frontend (should also register in the cache)
 pub async fn add_limit(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(add): Json<AddLimitInput>,
 ) -> impl IntoResponse {
     let res: Result<(), _> = add.validate(); // -> Result<(), ValidationErrors>
 
-    // Need to implement the service function next*
     match res {
-        Ok(_) => register_new_limit(State(state), &add).await,
-        Err(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "message": "Invalid inputs received"
-                })),
-            )
-                .into_response();
-        }
+        Ok(_) => register_new_limit(State(state), &add, &addr.ip().to_string()).await,
+        Err(_) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "message": "Invalid inputs received"
+            })),
+        )
+            .into_response(),
     }
 }
 
