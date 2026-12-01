@@ -1,5 +1,5 @@
-use crate::models::limits::AddLimitInput;
-use crate::services::limits::{get_config_with_id, register_new_limit};
+use crate::models::limits::{AddLimitInput, LimitInput};
+use crate::services::limits::{check_user_limit, get_config_with_id, register_new_limit};
 use crate::state::AppState;
 use axum::extract::{ConnectInfo, Path};
 use axum::response::IntoResponse;
@@ -11,11 +11,12 @@ use validator::Validate;
 // Checks the rate limit
 // If the in-memory cache doesn't have the config
 // Upsert the config in the database and then register it in the cache
-pub async fn check(State(_state): State<AppState>) -> (StatusCode, Json<Value>) {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({ "error": "not implemented" })),
-    )
+pub async fn check(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(check): Json<LimitInput>,
+) -> (StatusCode, Json<Value>) {
+    check_user_limit(State(state), &check, &addr.ip().to_string()).await
 }
 
 // Manual add limit for the service frontend (should also register in the cache)

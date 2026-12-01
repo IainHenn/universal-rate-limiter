@@ -1,5 +1,8 @@
-use crate::repositories::limits::{get_config, get_config_by_id};
-use crate::{models::limits::AddLimitInput, repositories::limits::add_config, state::AppState};
+use crate::models::limits::{AddLimitInput, LimitInput};
+use crate::repositories::limits::{
+    add_config, get_config, get_config_by_id, get_config_by_route,
+};
+use crate::state::AppState;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -80,6 +83,149 @@ pub async fn add_config_to_cache(
     true
 }
 
+
+pub async fn check_user_limit(
+    state: State<AppState>,
+    limit_input: &LimitInput,
+    ip: &str,
+) -> (StatusCode, Json<Value>) {
+    let mut conn = match state.redis_client.get_multiplexed_async_connection().await {
+        Ok(res) => res,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Internal server error: issue with redis",
+                    "allowed": false
+                })),
+            );
+        }
+    };
+
+    let config_key = format!(
+        "rl:{}:{:?}:{}",
+        limit_input.application_name, limit_input.method_name, limit_input.route_name,
+    );
+    let user_key = format!(
+        "rl:{}:{:?}:{}:{}",
+        limit_input.application_name, limit_input.method_name, limit_input.route_name, ip,
+    );
+
+    // Config from cache (DB only on miss — check path never creates configs).
+    let config_map: HashMap<String, String> = match conn.hgetall(&config_key).await {
+        Ok(m) => m,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Internal server error: issue with redis",
+                    "allowed": false
+                })),
+            );
+        }
+    };
+
+    let mut capacity: f64 = config_map
+        .get("capacity")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    let mut refill: f64 = config_map
+        .get("refill_rate")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+
+    if capacity == 0.0 || refill == 0.0 {
+        let (new_capacity, new_refill) = match get_config_by_route(
+            &state,
+            &limit_input.application_name,
+            &limit_input.route_name,
+            &limit_input.method_name,
+        )
+        .await
+        {
+            Ok(m) => m,
+            Err(_) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({
+                        "message": "No rate limit config found for this route",
+                        "allowed": false
+                    })),
+                );
+            }
+        };
+        capacity = new_capacity;
+        refill = new_refill;
+        let _ = add_config_to_cache(&config_key, &capacity, &refill, &mut conn).await;
+    }
+
+    // User bucket from cache; initialize on first request.
+    let user_map: HashMap<String, String> = match conn.hgetall(&user_key).await {
+        Ok(m) => m,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Internal server error: issue with redis",
+                    "allowed": false
+                })),
+            );
+        }
+    };
+
+    let (tokens, ts): (f64, i64) = if user_map.is_empty() {
+        const SET_BUCKET: &str = r#"
+        local t   = redis.call('TIME')
+        local now = t[1] * 1000 + math.floor(t[2] / 1000)
+        redis.call('HSET', KEYS[1], 'tokens', ARGV[1], 'ts', now)
+        redis.call('PEXPIRE', KEYS[1], ARGV[2])
+        return now
+        "#;
+
+        let script = redis::Script::new(SET_BUCKET);
+        let ttl_ms = (capacity / refill * 1000.0).ceil() as u64 + 1000;
+
+        let now: i64 = match script
+            .key(&user_key)
+            .arg(capacity)
+            .arg(ttl_ms)
+            .invoke_async(&mut conn)
+            .await
+        {
+            Ok(res) => res,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "message": "Internal server error: issue with redis",
+                        "allowed": false
+                    })),
+                );
+            }
+        };
+        (capacity, now)
+    } else {
+        (
+            user_map
+                .get("tokens")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0),
+            user_map
+                .get("ts")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+        )
+    };
+
+    let allowed = check_limit(user_key, conn, capacity, refill, tokens, ts).await;
+    (
+        StatusCode::OK,
+        Json(json!({
+            "message": "success",
+            "allowed": allowed
+        })),
+    )
+}
 pub async fn register_new_limit(
     state: State<AppState>,
     limit_input: &AddLimitInput,
