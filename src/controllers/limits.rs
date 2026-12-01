@@ -1,7 +1,7 @@
 use crate::models::limits::AddLimitInput;
-use crate::services::limits::register_new_limit;
+use crate::services::limits::{get_config_with_id, register_new_limit};
 use crate::state::AppState;
-use axum::extract::ConnectInfo;
+use axum::extract::{ConnectInfo, Path};
 use axum::response::IntoResponse;
 use axum::{Json, extract::State, http::StatusCode};
 use serde_json::{Value, json};
@@ -39,7 +39,8 @@ pub async fn add_limit(
 }
 
 // Update limit for the service frontend
-pub async fn update_limit(State(_state): State<AppState>) -> (StatusCode, Json<Value>) {
+pub async fn update_limit(State(_state): State<AppState>,) -> (StatusCode, Json<Value>) {
+
     (
         StatusCode::NOT_IMPLEMENTED,
         Json(json!({ "error": "not implemented" })),
@@ -47,11 +48,8 @@ pub async fn update_limit(State(_state): State<AppState>) -> (StatusCode, Json<V
 }
 
 // Get limit for the service frontend
-pub async fn get_limit(State(_state): State<AppState>) -> (StatusCode, Json<Value>) {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({ "error": "not implemented" })),
-    )
+pub async fn get_limit(State(state): State<AppState>, Path(id): Path<String>) -> (StatusCode, Json<Value>) {
+    return get_config_with_id(State(state), &id).await
 }
 
 // Get limits for the service frontend, paginated by last_updated

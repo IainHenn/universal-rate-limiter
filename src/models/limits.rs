@@ -1,18 +1,17 @@
 // Domain models live here (e.g. rate limit rules, buckets, clients).
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Type};
-use uuid::Uuid;
 use validator::Validate;
 
 #[derive(Debug, Clone, PartialEq, Type, Serialize, Deserialize)]
 #[sqlx(type_name = "text")]
 #[serde(rename_all = "UPPERCASE")]
 pub enum HttpMethods {
-    Get,
-    Post,
-    Put,
-    Patch,
-    Delete,
+    GET,
+    POST,
+    PUT,
+    PATCH,
+    DELETE,
 }
 
 // For attempting to use limit
@@ -35,10 +34,14 @@ pub struct LimitResponse {
 #[derive(Debug, Clone, Validate, Serialize, Deserialize, FromRow)]
 
 pub struct GetLimitResponse {
-    pub id: Uuid,
+    pub id: String,
     pub application_name: String,
     pub route_name: String,
     pub method_name: HttpMethods,
+    pub refill_rate: f32,
+    pub capacity: f32, 
+    pub last_updated: String,
+    pub created_at: String
 }
 
 #[derive(Debug, Clone, Validate, Serialize, Deserialize, FromRow)]

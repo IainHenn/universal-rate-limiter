@@ -1,5 +1,5 @@
 // Limit-related database queries live here.
-use crate::{models::limits::AddLimitInput, state::AppState};
+use crate::{models::limits::AddLimitInput, models::limits::GetLimitResponse, state::AppState};
 use axum::extract::State;
 use sqlx::{Error, query, query_as};
 
@@ -17,6 +17,20 @@ pub async fn get_config(
     .await?;
 
     Ok((capacity, refill))
+}
+
+pub async fn get_config_by_id(
+    state: &State<AppState>,
+    id: &String
+) -> Result<GetLimitResponse, Error> {
+    let res: GetLimitResponse = query_as(
+        "SELECT id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at FROM public.limits WHERE id = $1::uuid"
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(res)
 }
 
 pub async fn add_config(

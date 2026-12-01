@@ -1,11 +1,11 @@
-use crate::repositories::limits::get_config;
+use crate::repositories::limits::{get_config, get_config_by_id};
 use crate::{models::limits::AddLimitInput, repositories::limits::add_config, state::AppState};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use redis::{AsyncCommands, aio::MultiplexedConnection};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 pub async fn check_limit(
@@ -230,4 +230,21 @@ pub async fn register_new_limit(
         })),
     )
         .into_response()
+}
+
+pub async fn get_config_with_id(
+    state: State<AppState>,
+    id: &String
+) -> (StatusCode, Json<Value>) {
+    let _ = match get_config_by_id(&state, id).await {
+        Ok(m) => return (StatusCode::OK,
+        Json(json!({
+            "message": "success",
+            "data": m
+        }))),
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({
+            "message": "Failed to retrieve config from server"
+        })))
+    };
 }
