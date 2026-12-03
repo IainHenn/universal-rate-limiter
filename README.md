@@ -1,6 +1,6 @@
 # universal-rate-limiter
 
-Central rate-limiter service that other projects can call so rate limiting doesn't get rebuilt for every app.
+Central rate-limiter service that other projects can call so rate limiting doesn't get rebuilt for every app. It's best used if you clone onto your server, and then have your other services call it. It's also strongest if your other projects are in the same language (so you can create a small SDK/wrapper over the API). 
 
 ## Stack
 
