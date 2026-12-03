@@ -58,21 +58,15 @@ pub async fn add_config_to_cache(
     refill: &f64,
     conn: &mut MultiplexedConnection,
 ) -> bool {
-    const SET_CONFIG_BUCKET: &str = r#"
-    redis.call('HSET', KEYS[1], 'capacity', ARGV[1], 'refill_rate', ARGV[2])
-    redis.call('PEXPIRE', KEYS[1], ARGV[3])
-    return 1
-    "#;
-
-    let ttl_ms = ((*capacity / *refill) * 1000.0).ceil() as u64 + 60_000;
-    let script = redis::Script::new(SET_CONFIG_BUCKET);
-
-    let _: i64 = match script
-        .key(config_key)
-        .arg(capacity)
-        .arg(refill)
-        .arg(ttl_ms)
-        .invoke_async(conn)
+    // Config hashes are invalidated on PATCH/DELETE; do not expire while the row exists in Postgres.
+    let _: () = match conn
+        .hset_multiple(
+            config_key,
+            &[
+                ("capacity", capacity.to_string()),
+                ("refill_rate", refill.to_string()),
+            ],
+        )
         .await
     {
         Ok(res) => res,
@@ -132,7 +126,7 @@ pub async fn check_user_limit(
         .and_then(|v| v.parse().ok())
         .unwrap_or(0.0);
 
-    if capacity == 0.0 || refill == 0.0 {
+    if config_map.is_empty() || capacity == 0.0 || refill == 0.0 {
         let (new_capacity, new_refill) = match get_config_by_route(
             &state,
             &limit_input.application_name,
@@ -142,7 +136,7 @@ pub async fn check_user_limit(
         .await
         {
             Ok(m) => m,
-            Err(_) => {
+            Err(RowNotFound) => {
                 return (
                     StatusCode::NOT_FOUND,
                     Json(json!({
@@ -151,10 +145,25 @@ pub async fn check_user_limit(
                     })),
                 );
             }
+            Err(err) => {
+                tracing::error!(error = %err, "check_user_limit: database config lookup failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "message": "Internal server error: failed to load rate limit config",
+                        "allowed": false
+                    })),
+                );
+            }
         };
         capacity = new_capacity;
         refill = new_refill;
-        let _ = add_config_to_cache(&config_key, &capacity, &refill, &mut conn).await;
+        if !add_config_to_cache(&config_key, &capacity, &refill, &mut conn).await {
+            tracing::warn!(
+                config_key = %config_key,
+                "check_user_limit: failed to warm config cache after database load"
+            );
+        }
     }
 
     // User bucket from cache; initialize on first request.
@@ -293,9 +302,8 @@ pub async fn register_new_limit(
         refill = new_refill;
     }
 
-    if config_map.is_empty() {
-        // Config may already be in DB from the get_config miss path above; only warm the cache here.
-        let _: bool = add_config_to_cache(&config_key, &capacity, &refill, &mut conn).await;
+    if capacity > 0.0 && refill > 0.0 {
+        let _ = add_config_to_cache(&config_key, &capacity, &refill, &mut conn).await;
     }
 
     let user_key = format!(
