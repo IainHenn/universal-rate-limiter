@@ -1,5 +1,7 @@
-use crate::models::limits::{AddLimitInput, LimitInput};
-use crate::services::limits::{check_user_limit, get_config_with_id, register_new_limit};
+use crate::models::limits::{AddLimitInput, LimitInput, ListLimitsQuery, UpdateLimitInput};
+use crate::services::limits::{
+    check_user_limit, get_config_with_id, register_new_limit, update_config_with_id,
+};
 use crate::state::AppState;
 use axum::extract::{ConnectInfo, Path, Query};
 use axum::response::IntoResponse;
@@ -41,17 +43,32 @@ pub async fn add_limit(
 }
 
 // Update limit for the service frontend
-pub async fn update_limit(State(_state): State<AppState>) -> (StatusCode, Json<Value>) {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({ "error": "not implemented" })),
-    )
+pub async fn update_limit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(update): Json<UpdateLimitInput>,
+) -> (StatusCode, Json<Value>) {
+    match update.validate() {
+        Ok(_) => update_config_with_id(State(state), &id, &update).await,
+        Err(_) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "message": "Invalid inputs received"
+            })),
+        ),
+    }
 }
+
+pub async fn delete_limit(State(state): State<AppState>, Path(id): Path<String>
+) -> (StatusCode, Json<Value>) {
+    return crate::services::limits::delete_config_with_id(State(state), &id).await;
+}
+
 
 // Get limit for the service frontend
 pub async fn get_limit(
     State(state): State<AppState>,
-    Path(id): Path<String>,
+    Path(id): Path<String>
 ) -> (StatusCode, Json<Value>) {
     return get_config_with_id(State(state), &id).await;
 }
@@ -59,8 +76,9 @@ pub async fn get_limit(
 // Get limits for the service frontend, paginated by last_updated
 pub async fn get_limits(
     State(state): State<AppState>,
-    Query(limit): Query<i32>,
-    Query(offset): Query<i32>,
+    Query(query): Query<ListLimitsQuery>,
 ) -> (StatusCode, Json<Value>) {
-    return crate::services::limits::get_configs(State(state), &limit, &offset).await;
+    return crate::services::limits::get_configs(State(state), &query.limit, &query.offset).await;
 }
+
+

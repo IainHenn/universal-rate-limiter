@@ -51,6 +51,13 @@ pub struct GetLimitsResponse {
     pub limits: Vec<GetLimitResponse>,
 }
 
+// GET /limits query (?limit=&offset=)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListLimitsQuery {
+    pub limit: i32,
+    pub offset: i32,
+}
+
 // PATCH /limits
 #[derive(Debug, Clone, Validate, Serialize, Deserialize, FromRow)]
 pub struct UpdateLimitInput {

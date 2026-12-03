@@ -1,5 +1,5 @@
 // Limit-related database queries live here.
-use crate::models::limits::{AddLimitInput, GetLimitResponse, HttpMethods};
+use crate::models::limits::{AddLimitInput, GetLimitResponse, HttpMethods, UpdateLimitInput};
 use crate::state::AppState;
 use axum::extract::State;
 use sqlx::{Error, query, query_as};
@@ -55,7 +55,7 @@ pub async fn get_configs(
     offset: &i32,
 ) -> Result<Vec<GetLimitResponse>, Error> {
     let res: Vec<GetLimitResponse> = query_as(
-        "SELECT id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at FROM public.limits LIMIT $1 OFFSET $2"
+        "SELECT id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at FROM public.limits LIMIT $1 OFFSET $2 ORDER BY last_updated DESC"
     )
     .bind(&limit)
     .bind(&offset)
@@ -80,4 +80,48 @@ pub async fn add_config(
     .await?;
 
     Ok(())
+}
+
+pub async fn delete_config(state: &State<AppState>, id: &String) -> Result<GetLimitResponse, Error> {
+    let res: GetLimitResponse = query_as(
+        "DELETE FROM public.limits WHERE id = $1 RETURNING id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at"
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(res)
+}
+
+pub async fn update_config(
+    state: &State<AppState>,
+    id: &String,
+    update: &UpdateLimitInput,
+) -> Result<GetLimitResponse, Error> {
+    let method_name = update
+        .method_name
+        .as_ref()
+        .map(|m| format!("{:?}", m));
+
+    let res: GetLimitResponse = query_as(
+        "UPDATE public.limits SET
+            application_name = COALESCE($2, application_name),
+            route_name = COALESCE($3, route_name),
+            method_name = COALESCE($4::http_method, method_name),
+            refill_rate = COALESCE($5, refill_rate),
+            capacity = COALESCE($6, capacity),
+            last_updated = NOW()
+        WHERE id = $1::uuid
+        RETURNING id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at",
+    )
+    .bind(id)
+    .bind(update.application_name.as_deref())
+    .bind(update.route_name.as_deref())
+    .bind(method_name)
+    .bind(update.refill_rate)
+    .bind(update.capacity)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(res)
 }

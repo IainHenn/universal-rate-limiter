@@ -1,4 +1,4 @@
-use crate::models::limits::{AddLimitInput, LimitInput};
+use crate::models::limits::{AddLimitInput, LimitInput, UpdateLimitInput};
 use crate::repositories::limits::{add_config, get_config, get_config_by_id, get_config_by_route};
 use crate::state::AppState;
 use axum::Json;
@@ -391,6 +391,106 @@ pub async fn get_config_with_id(state: State<AppState>, id: &String) -> (StatusC
     };
 }
 
+pub async fn update_config_with_id(
+    state: State<AppState>,
+    id: &String,
+    update: &UpdateLimitInput,
+) -> (StatusCode, Json<Value>) {
+    if update.application_name.is_none()
+        && update.route_name.is_none()
+        && update.method_name.is_none()
+        && update.refill_rate.is_none()
+        && update.capacity.is_none()
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "message": "No fields to update"
+            })),
+        );
+    }
+
+    let old = match get_config_by_id(&state, id).await {
+        Ok(row) => row,
+        Err(sqlx::Error::RowNotFound) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({
+                    "message": "Limit not found"
+                })),
+            );
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Failed to retrieve config from server"
+                })),
+            );
+        }
+    };
+
+    match crate::repositories::limits::update_config(&state, id, update).await {
+        Ok(m) => {
+            let mut conn = match state.redis_client.get_multiplexed_async_connection().await {
+                Ok(res) => res,
+                Err(_) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "message": "Internal server error: issue with redis"
+                        })),
+                    );
+                }
+            };
+
+            let old_key = format!(
+                "rl:{}:{:?}:{}",
+                old.application_name, old.method_name, old.route_name,
+            );
+            let new_key = format!(
+                "rl:{}:{:?}:{}",
+                m.application_name, m.method_name, m.route_name,
+            );
+            let capacity = m.capacity as f64;
+            let refill = m.refill_rate as f64;
+
+            if old_key != new_key {
+                let _ = conn.del::<_, ()>(&old_key).await;
+            }
+
+            if !add_config_to_cache(&new_key, &capacity, &refill, &mut conn).await {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "message": "Internal server error: issue with redis"
+                    })),
+                );
+            }
+
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "message": "success",
+                    "data": m
+                })),
+            )
+        }
+        Err(sqlx::Error::RowNotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "message": "Limit not found"
+            })),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "message": "Failed to update config on server"
+            })),
+        ),
+    }
+}
+
 pub async fn get_configs(
     state: State<AppState>,
     limit: &i32,
@@ -398,6 +498,49 @@ pub async fn get_configs(
 ) -> (StatusCode, Json<Value>) {
     let _ = match crate::repositories::limits::get_configs(&state, &limit, &offset).await {
         Ok(m) => {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "message": "success",
+                    "data": m
+                })),
+            );
+        },
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Failed to retrieve config from server"
+                })),
+            );
+        }
+    };
+}
+
+pub async fn delete_config_with_id(state: State<AppState>, id: &String) -> (StatusCode, Json<Value>) {
+    
+    let mut conn = match state.redis_client.get_multiplexed_async_connection().await {
+        Ok(res) => res,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Internal server error: issue with redis"
+                })),
+            );
+        }
+    };
+
+    let _ = match crate::repositories::limits::delete_config(&state, id).await {
+        Ok(m) => {
+
+            let key_to_delete = format!(
+                "rl:{}:{:?}:{}",
+                m.application_name, m.method_name, m.route_name,
+            );
+
+            let _ = conn.del::<_, ()>(&key_to_delete).await;
+
             return (
                 StatusCode::OK,
                 Json(json!({
