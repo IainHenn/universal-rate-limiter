@@ -37,7 +37,7 @@ pub async fn get_config(
 
 pub async fn get_config_by_id(
     state: &State<AppState>,
-    id: &String
+    id: &String,
 ) -> Result<GetLimitResponse, Error> {
     let res: GetLimitResponse = query_as(
         "SELECT id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at FROM public.limits WHERE id = $1::uuid"
@@ -46,6 +46,21 @@ pub async fn get_config_by_id(
     .fetch_one(&state.pool)
     .await?;
 
+    Ok(res)
+}
+
+pub async fn get_configs(
+    state: &State<AppState>,
+    limit: &i32,
+    offset: &i32,
+) -> Result<Vec<GetLimitResponse>, Error> {
+    let res: Vec<GetLimitResponse> = query_as(
+        "SELECT id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at FROM public.limits LIMIT $1 OFFSET $2"
+    )
+    .bind(&limit)
+    .bind(&offset)
+    .fetch_all(&state.pool)
+    .await?;
     Ok(res)
 }
 

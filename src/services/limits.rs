@@ -1,14 +1,12 @@
 use crate::models::limits::{AddLimitInput, LimitInput};
-use crate::repositories::limits::{
-    add_config, get_config, get_config_by_id, get_config_by_route,
-};
+use crate::repositories::limits::{add_config, get_config, get_config_by_id, get_config_by_route};
 use crate::state::AppState;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use redis::{AsyncCommands, aio::MultiplexedConnection};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub async fn check_limit(
@@ -82,7 +80,6 @@ pub async fn add_config_to_cache(
 
     true
 }
-
 
 pub async fn check_user_limit(
     state: State<AppState>,
@@ -210,10 +207,7 @@ pub async fn check_user_limit(
                 .get("tokens")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0.0),
-            user_map
-                .get("ts")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
+            user_map.get("ts").and_then(|v| v.parse().ok()).unwrap_or(0),
         )
     };
 
@@ -361,10 +355,7 @@ pub async fn register_new_limit(
                 .get("tokens")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0.0),
-            user_map
-                .get("ts")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
+            user_map.get("ts").and_then(|v| v.parse().ok()).unwrap_or(0),
         )
     };
 
@@ -378,19 +369,50 @@ pub async fn register_new_limit(
         .into_response()
 }
 
-pub async fn get_config_with_id(
-    state: State<AppState>,
-    id: &String
-) -> (StatusCode, Json<Value>) {
+pub async fn get_config_with_id(state: State<AppState>, id: &String) -> (StatusCode, Json<Value>) {
     let _ = match get_config_by_id(&state, id).await {
-        Ok(m) => return (StatusCode::OK,
-        Json(json!({
-            "message": "success",
-            "data": m
-        }))),
-        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({
-            "message": "Failed to retrieve config from server"
-        })))
+        Ok(m) => {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "message": "success",
+                    "data": m
+                })),
+            );
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Failed to retrieve config from server"
+                })),
+            );
+        }
+    };
+}
+
+pub async fn get_configs(
+    state: State<AppState>,
+    limit: &i32,
+    offset: &i32,
+) -> (StatusCode, Json<Value>) {
+    let _ = match crate::repositories::limits::get_configs(&state, &limit, &offset).await {
+        Ok(m) => {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "message": "success",
+                    "data": m
+                })),
+            );
+        },
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "message": "Failed to retrieve config from server"
+                })),
+            );
+        }
     };
 }
