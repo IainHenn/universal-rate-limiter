@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use redis::{AsyncCommands, aio::MultiplexedConnection};
 use serde_json::{Value, json};
+use sqlx::Error::RowNotFound;
 use std::collections::HashMap;
 
 pub async fn check_limit(
@@ -370,25 +371,36 @@ pub async fn register_new_limit(
 }
 
 pub async fn get_config_with_id(state: State<AppState>, id: &String) -> (StatusCode, Json<Value>) {
-    let _ = match get_config_by_id(&state, id).await {
-        Ok(m) => {
-            return (
-                StatusCode::OK,
-                Json(json!({
-                    "message": "success",
-                    "data": m
-                })),
-            );
-        }
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({
-                    "message": "Failed to retrieve config from server"
-                })),
-            );
-        }
-    };
+    if uuid::Uuid::parse_str(id).is_err() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "message": "Limit not found"
+            })),
+        );
+    }
+
+    match get_config_by_id(&state, id).await {
+        Ok(m) => (
+            StatusCode::OK,
+            Json(json!({
+                "message": "success",
+                "data": m
+            })),
+        ),
+        Err(RowNotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "message": "Limit not found"
+            })),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "message": "Failed to retrieve config from server"
+            })),
+        ),
+    }
 }
 
 pub async fn update_config_with_id(
@@ -396,6 +408,15 @@ pub async fn update_config_with_id(
     id: &String,
     update: &UpdateLimitInput,
 ) -> (StatusCode, Json<Value>) {
+    if uuid::Uuid::parse_str(id).is_err() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "message": "Limit not found"
+            })),
+        );
+    }
+
     if update.application_name.is_none()
         && update.route_name.is_none()
         && update.method_name.is_none()
@@ -412,7 +433,7 @@ pub async fn update_config_with_id(
 
     let old = match get_config_by_id(&state, id).await {
         Ok(row) => row,
-        Err(sqlx::Error::RowNotFound) => {
+        Err(RowNotFound) => {
             return (
                 StatusCode::NOT_FOUND,
                 Json(json!({
@@ -476,7 +497,7 @@ pub async fn update_config_with_id(
                 })),
             )
         }
-        Err(sqlx::Error::RowNotFound) => (
+        Err(RowNotFound) => (
             StatusCode::NOT_FOUND,
             Json(json!({
                 "message": "Limit not found"
@@ -518,7 +539,15 @@ pub async fn get_configs(
 }
 
 pub async fn delete_config_with_id(state: State<AppState>, id: &String) -> (StatusCode, Json<Value>) {
-    
+    if uuid::Uuid::parse_str(id).is_err() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "message": "Limit not found"
+            })),
+        );
+    }
+
     let mut conn = match state.redis_client.get_multiplexed_async_connection().await {
         Ok(res) => res,
         Err(_) => {
@@ -531,9 +560,8 @@ pub async fn delete_config_with_id(state: State<AppState>, id: &String) -> (Stat
         }
     };
 
-    let _ = match crate::repositories::limits::delete_config(&state, id).await {
+    match crate::repositories::limits::delete_config(&state, id).await {
         Ok(m) => {
-
             let key_to_delete = format!(
                 "rl:{}:{:?}:{}",
                 m.application_name, m.method_name, m.route_name,
@@ -541,21 +569,25 @@ pub async fn delete_config_with_id(state: State<AppState>, id: &String) -> (Stat
 
             let _ = conn.del::<_, ()>(&key_to_delete).await;
 
-            return (
+            (
                 StatusCode::OK,
                 Json(json!({
                     "message": "success",
                     "data": m
                 })),
-            );
-        },
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({
-                    "message": "Failed to retrieve config from server"
-                })),
-            );
+            )
         }
-    };
+        Err(RowNotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "message": "Limit not found"
+            })),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "message": "Failed to delete config on server"
+            })),
+        ),
+    }
 }

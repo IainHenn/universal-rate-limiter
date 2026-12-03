@@ -17,6 +17,13 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: universal-rate-limiter-redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+
   api:
     build: .
     container_name: universal-rate-limiter-api
@@ -24,8 +31,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_started
     environment:
       DATABASE_URL: postgres://rate_limiter:rate_limiter@db:5432/rate_limiter
+      REDIS_URL: redis://redis:6379/
       PORT: "8080"
       RUST_LOG: universal_rate_limiter=debug,tower_http=debug
     ports:

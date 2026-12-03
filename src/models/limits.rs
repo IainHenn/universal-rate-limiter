@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Type};
 use validator::Validate;
 
-#[derive(Debug, Clone, PartialEq, Type, Serialize, Deserialize)]
-#[sqlx(type_name = "text")]
+#[derive(Debug, Clone, PartialEq, Eq, Type, Serialize, Deserialize)]
+#[sqlx(type_name = "http_method", rename_all = "UPPERCASE")]
 #[serde(rename_all = "UPPERCASE")]
 pub enum HttpMethods {
     GET,

@@ -21,7 +21,8 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to connect to database")?;
 
-    let redis_client = redis::Client::open("redis://127.0.0.1/")?;
+    let redis_client = redis::Client::open(config.redis_url.as_str())
+        .context("failed to connect to redis")?;
 
     db::migrate(&pool)
         .await

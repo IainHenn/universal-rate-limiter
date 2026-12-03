@@ -15,7 +15,7 @@ pub async fn get_config_by_route(
     )
     .bind(application_name)
     .bind(route_name)
-    .bind(format!("{:?}", method_name))
+    .bind(method_name)
     .fetch_one(&state.pool)
     .await?;
 
@@ -55,7 +55,7 @@ pub async fn get_configs(
     offset: &i32,
 ) -> Result<Vec<GetLimitResponse>, Error> {
     let res: Vec<GetLimitResponse> = query_as(
-        "SELECT id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at FROM public.limits LIMIT $1 OFFSET $2 ORDER BY last_updated DESC"
+        "SELECT id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at FROM public.limits ORDER BY last_updated DESC LIMIT $1 OFFSET $2"
     )
     .bind(&limit)
     .bind(&offset)
@@ -73,7 +73,7 @@ pub async fn add_config(
     )
     .bind(&limit_input.application_name)
     .bind(&limit_input.route_name)
-    .bind(format!("{:?}", limit_input.method_name))
+    .bind(&limit_input.method_name)
     .bind(limit_input.refill_rate)
     .bind(limit_input.capacity)
     .execute(&state.pool)
@@ -84,7 +84,7 @@ pub async fn add_config(
 
 pub async fn delete_config(state: &State<AppState>, id: &String) -> Result<GetLimitResponse, Error> {
     let res: GetLimitResponse = query_as(
-        "DELETE FROM public.limits WHERE id = $1 RETURNING id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at"
+        "DELETE FROM public.limits WHERE id = $1::uuid RETURNING id::text AS id, application_name, route_name, method_name, refill_rate, capacity, last_updated::text AS last_updated, created_at::text AS created_at"
     )
     .bind(id)
     .fetch_one(&state.pool)
@@ -98,16 +98,11 @@ pub async fn update_config(
     id: &String,
     update: &UpdateLimitInput,
 ) -> Result<GetLimitResponse, Error> {
-    let method_name = update
-        .method_name
-        .as_ref()
-        .map(|m| format!("{:?}", m));
-
     let res: GetLimitResponse = query_as(
         "UPDATE public.limits SET
             application_name = COALESCE($2, application_name),
             route_name = COALESCE($3, route_name),
-            method_name = COALESCE($4::http_method, method_name),
+            method_name = COALESCE($4, method_name),
             refill_rate = COALESCE($5, refill_rate),
             capacity = COALESCE($6, capacity),
             last_updated = NOW()
@@ -117,7 +112,7 @@ pub async fn update_config(
     .bind(id)
     .bind(update.application_name.as_deref())
     .bind(update.route_name.as_deref())
-    .bind(method_name)
+    .bind(update.method_name.as_ref())
     .bind(update.refill_rate)
     .bind(update.capacity)
     .fetch_one(&state.pool)

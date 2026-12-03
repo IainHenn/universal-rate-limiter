@@ -65,6 +65,7 @@ Postgres: `localhost:5432` (`rate_limiter` / `rate_limiter`)
 
 | Variable       | Default | Description              |
 |----------------|---------|--------------------------|
-| `DATABASE_URL` | required | Postgres connection URL |
+| `DATABASE_URL` | required | Postgres connection URL (`localhost:5000` when using Compose `db`; see `.env.example`) |
+| `REDIS_URL`    | `redis://127.0.0.1:6379/` | Redis for limit config cache |
 | `PORT`         | `8080`  | HTTP listen port         |
 | `RUST_LOG`     | —       | tracing filter           |
