@@ -12,6 +12,7 @@ pub enum HttpMethods {
     PUT,
     PATCH,
     DELETE,
+    OPTIONS,
 }
 
 // For attempting to use limit
